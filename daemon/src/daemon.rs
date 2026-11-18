@@ -2232,12 +2232,18 @@ pub async fn run_sim(
 /// (running as a tokio task) and registers the provided mock services with it.
 /// Used for testing the supervisor lifecycle, health checking, and tunnel
 /// advertisement under fault injection.
+///
+/// `supervisor_socket` is the path the in-process supervisor binds (and the
+/// daemon connects to). Callers pass a per-test path: the production default
+/// is a single global socket per `$HOME`, so parallel sim tests in one binary
+/// would otherwise bind/unlink each other's supervisor.
 #[cfg(all(feature = "sim", feature = "services"))]
 pub async fn run_sim_with_services(
     cfg: config::Config,
     host_key: Arc<russh::keys::PrivateKey>,
     mut shutdown_rx: tokio::sync::oneshot::Receiver<()>,
     mock_services: Vec<Arc<dyn crate::managed_service::ManagedService>>,
+    supervisor_socket: std::path::PathBuf,
 ) -> Result<()> {
     let current_cfg = cfg.clone();
 
@@ -2262,6 +2268,7 @@ pub async fn run_sim_with_services(
         Arc::clone(&dispatcher),
         log_buf.clone(),
         mock_services,
+        supervisor_socket,
     );
 
     // Let the in-process supervisor bind its socket.

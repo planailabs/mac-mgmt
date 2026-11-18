@@ -204,6 +204,15 @@ pub struct ServiceManager {
     /// Full config as JSON from the last init/apply, for per-service change
     /// detection in `apply_config` (USB apply-on-save).
     last_config: serde_json::Value,
+    /// Socket the supervisor listens on. `None` means the shared
+    /// `mac_mgmt_services::default_socket_path()`.
+    ///
+    /// Sim tests set this to a per-test path: the default is a single global
+    /// path under `$HOME/.config/mac-mgmt`, so two tests in one binary (which
+    /// cargo runs in parallel threads) otherwise fight over it — one
+    /// supervisor dies with `EADDRINUSE` and its daemon silently attaches to
+    /// the sibling test's supervisor.
+    supervisor_socket: Option<std::path::PathBuf>,
 }
 
 impl ServiceManager {
@@ -222,19 +231,25 @@ impl ServiceManager {
             inprocess: false,
             install_rx: None,
             last_config: serde_json::Value::Null,
+            supervisor_socket: None,
         }
     }
 
     /// Create a ServiceManager with mock services and an in-process supervisor.
     /// The supervisor runs as a tokio task; services are registered but use
     /// no-op install/setup (they don't call real nix commands).
+    ///
+    /// `supervisor_socket` is the path the in-process supervisor binds; sim
+    /// tests pass a per-test path so parallel tests in one binary do not
+    /// collide on the shared default socket.
     #[cfg(feature = "sim")]
     pub fn sim_init_with_supervisor(
         dispatcher: Arc<Dispatcher>,
         log_buf: LogBuffer,
         mock_services: Vec<Arc<dyn ManagedService>>,
+        supervisor_socket: std::path::PathBuf,
     ) -> Self {
-        spawn_inprocess_supervisor();
+        spawn_inprocess_supervisor(supervisor_socket.clone());
 
         let services: Vec<ServiceState> = mock_services
             .into_iter()
@@ -270,6 +285,7 @@ impl ServiceManager {
             inprocess: true,
             install_rx: None,
             last_config: serde_json::Value::Null,
+            supervisor_socket: Some(supervisor_socket),
         }
     }
 
@@ -285,7 +301,7 @@ impl ServiceManager {
         let inprocess = inprocess_enabled();
         if inprocess {
             tracing::info!("{INPROCESS_ENV}=1, launching services supervisor in-process");
-            spawn_inprocess_supervisor();
+            spawn_inprocess_supervisor(mac_mgmt_services::default_socket_path());
         }
         // Otherwise the supervisor is expected to be running from a prior
         // `mac-mgmt install` (OS unit); the client retries until the socket
@@ -386,6 +402,7 @@ impl ServiceManager {
             inprocess,
             install_rx,
             last_config,
+            supervisor_socket: None,
         })
     }
 
@@ -408,7 +425,7 @@ impl ServiceManager {
         let inprocess = inprocess_enabled();
         if inprocess {
             tracing::info!("{INPROCESS_ENV}=1, launching services supervisor in-process");
-            spawn_inprocess_supervisor();
+            spawn_inprocess_supervisor(mac_mgmt_services::default_socket_path());
         }
 
         // Minimal config store — no connectors consume it on the USB build, but
@@ -465,6 +482,7 @@ impl ServiceManager {
             inprocess,
             install_rx,
             last_config,
+            supervisor_socket: None,
         })
     }
 
@@ -659,6 +677,14 @@ impl ServiceManager {
 
     // ── Supervisor connection ────────────────────────────────────────
 
+    /// Socket path the supervisor listens on: the per-manager override when
+    /// set (sim tests), else the shared default.
+    fn supervisor_socket_path(&self) -> std::path::PathBuf {
+        self.supervisor_socket
+            .clone()
+            .unwrap_or_else(mac_mgmt_services::default_socket_path)
+    }
+
     async fn ensure_client(&mut self) -> bool {
         if self.client.as_ref().is_some_and(|c| !c.is_disconnected()) {
             return true;
@@ -673,7 +699,7 @@ impl ServiceManager {
                 }
             }
         }
-        let socket = mac_mgmt_services::default_socket_path();
+        let socket = self.supervisor_socket_path();
         tracing::info!("connecting to services supervisor at {}", socket.display());
         match SupervisorClient::connect(&socket, Duration::from_secs(30)).await {
             Ok(c) => {
@@ -2209,8 +2235,7 @@ fn daemon_system_shell_tunnels() -> Vec<ShellTunnel> {
 /// Launch the services supervisor as a tokio task inside the current process.
 /// The task logs any error and exits; next health tick will fail to connect
 /// and retry, which also surfaces the problem.
-fn spawn_inprocess_supervisor() {
-    let socket = mac_mgmt_services::default_socket_path();
+fn spawn_inprocess_supervisor(socket: std::path::PathBuf) {
     tokio::spawn(async move {
         match mac_mgmt_services::server::run(&socket).await {
             Ok(true) => {
@@ -2498,6 +2523,7 @@ mod tests {
             inprocess: false,
             install_rx: None,
             last_config: serde_json::Value::Null,
+            supervisor_socket: None,
         }
     }
 
