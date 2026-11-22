@@ -11,6 +11,8 @@ use uuid::Uuid;
 #[cfg(feature = "server")]
 use super::internal;
 #[cfg(feature = "server")]
+use crate::api_mcp::access::db_write;
+#[cfg(feature = "server")]
 use crate::server_pool;
 #[cfg(feature = "server")]
 use crate::web::user::{current_user, principal_from, to_serverfn};
@@ -174,7 +176,7 @@ pub async fn user_create(
     .bind(input.is_admin)
     .fetch_one(pool)
     .await
-    .map_err(internal)?;
+    .map_err(|e| db_write(e, "user"))?;
 
     Ok(id.to_string())
 }
