@@ -218,15 +218,22 @@ The runner ships a NixOS module at `nixosModules.runner`:
         client_key  = "/var/lib/mac-mgmt-runner/incus-client.key";
       };
       matrix.ollama_model = "smollm2:1.7b";
+      # api.token is deliberately absent: pass RUNNER_API_TOKEN through
+      # environmentFile instead, so the API token stays out of the store.
     };
-    # Put RUNNER_API_TOKEN=<token> in here, not settings.api.token: the Nix
-    # store is world-readable, and without a token the API answers 401 to all.
+    #   RUNNER_API_TOKEN=<token>
+    # is the only secret the runner reads from the environment, and the only
+    # one it can keep out of the Nix store. admin_token, cloud_api_keys and
+    # sentry.dsn are config-only, so they sit in `settings` and are therefore
+    # world-readable in the store.
     environmentFile = "/run/secrets/mac-mgmt-runner.env";
   };
 }
 ```
 
-The module creates a dedicated user/group, a state directory under `/var/lib/mac-mgmt-runner`, and a hardened systemd unit. Secrets can be passed via `environmentFile`.
+The module creates a dedicated user/group, a state directory under `/var/lib/mac-mgmt-runner`, and a hardened systemd unit.
+
+`environmentFile` reaches the runner as systemd's `EnvironmentFile`, and `RUNNER_API_TOKEN` is the only secret the runner reads from its environment — so it is the only one that can be kept out of the Nix store. `mgmt.admin_token`, `cloud_api_keys` and `sentry.dsn` come from the config file alone and do land world-readable in the store. There is no placeholder substitution: a value written into `settings` is used as-is.
 
 ## Cloud-init endpoint
 

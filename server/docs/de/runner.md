@@ -218,15 +218,22 @@ Der Runner liefert ein NixOS-Modul unter `nixosModules.runner` mit:
         client_key  = "/var/lib/mac-mgmt-runner/incus-client.key";
       };
       matrix.ollama_model = "smollm2:1.7b";
+      # api.token fehlt hier bewusst: RUNNER_API_TOKEN kommt über die
+      # environmentFile, damit der API-Token aus dem Store herausbleibt.
     };
-    # Hier RUNNER_API_TOKEN=<Token> hinterlegen, nicht settings.api.token: der
-    # Nix-Store ist weltlesbar, und ohne Token antwortet die API auf alles mit 401.
+    #   RUNNER_API_TOKEN=<Token>
+    # ist das einzige Secret, das der Runner aus der Umgebung liest, und das
+    # einzige, das aus dem Nix-Store herausgehalten werden kann. admin_token,
+    # cloud_api_keys und sentry.dsn stehen nur in der Config und sind damit
+    # im Store weltlesbar.
     environmentFile = "/run/secrets/mac-mgmt-runner.env";
   };
 }
 ```
 
-Das Modul erstellt einen dedizierten Benutzer/eine Gruppe, ein Zustandsverzeichnis unter `/var/lib/mac-mgmt-runner` und eine gehärtete systemd-Unit. Secrets können über `environmentFile` übergeben werden.
+Das Modul erstellt einen dedizierten Benutzer/eine Gruppe, ein Zustandsverzeichnis unter `/var/lib/mac-mgmt-runner` und eine gehärtete systemd-Unit.
+
+`environmentFile` wird als systemd-`EnvironmentFile` an den Runner durchgereicht, und `RUNNER_API_TOKEN` ist das einzige Secret, das der Runner aus seiner Umgebung liest — nur dieses lässt sich aus dem Nix-Store heraushalten. `mgmt.admin_token`, `cloud_api_keys` und `sentry.dsn` kommen ausschließlich aus der Config-Datei und landen daher weltlesbar im Store. Eine Platzhalter-Ersetzung gibt es nicht: Was in `settings` steht, wird unverändert verwendet.
 
 ## Cloud-init-Endpunkt
 

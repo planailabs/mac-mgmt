@@ -23,16 +23,19 @@ in
         Runner configuration as a Nix attribute set. Rendered to a TOML file
         and passed to the daemon via --config.
 
-        Secrets (admin token, cloud API keys, Sentry DSN) should be supplied
-        through `environmentFile` instead of being put in the Nix store.
-        Use `<TOKEN>` placeholders in `settings` and the runner will read
-        them from the environment via envsubst-style substitution at launch.
+        The runner reads exactly one secret from its environment:
+        `RUNNER_API_TOKEN` (used when `api.token` is unset, e.g. via
+        `environmentFile`). Everything else — `mgmt.admin_token`,
+        `cloud_api_keys`, `sentry.dsn` — comes from this config alone and
+        therefore lands world-readable in the Nix store. There is no
+        placeholder substitution: a value written here is taken literally.
       '';
       example = lib.literalExpression ''
         {
           mgmt = {
             url = "https://mgmt.example.com";
-            admin_token = "<ADMIN_TOKEN>";
+            # Config-only: this value ends up in the (world-readable) Nix store.
+            admin_token = "paste-the-real-token";
             organization_id = "00000000-0000-0000-0000-000000000000";
           };
           incus = {
@@ -41,6 +44,8 @@ in
             client_key  = "/var/lib/mac-mgmt-runner/incus-client.key";
           };
           matrix.ollama_model = "smollm2:1.7b";
+          # api.token is deliberately absent: supply RUNNER_API_TOKEN through
+          # environmentFile instead, so the API token stays out of the store.
         }
       '';
     };
@@ -49,9 +54,13 @@ in
       type = lib.types.nullOr lib.types.path;
       default = null;
       description = ''
-        File containing environment variables (secrets) for the service.
-        Lines should be KEY=VALUE. Keeps admin tokens and API keys off the
-        Nix store.
+        File containing environment variables for the service, as KEY=VALUE
+        lines, passed to the unit as an additional systemd EnvironmentFile.
+
+        The runner reads only `RUNNER_API_TOKEN` from its environment, so that
+        token is the only secret this file can keep out of the Nix store. The
+        admin token, cloud API keys and the Sentry DSN come from `settings`
+        and are therefore world-readable there.
       '';
     };
 

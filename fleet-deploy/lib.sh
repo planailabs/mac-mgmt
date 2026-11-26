@@ -56,17 +56,21 @@ state_file="$runner_dir/state.json"
 # The server binary must run from dx's output dir: it serves ./public from cwd.
 server_run_dir="$checkout/target/dx/mac-mgmt-server/release/web"
 
-# The bearer token the runner API requires on every route. The runner reads it
-# from its config (or RUNNER_API_TOKEN); setup.sh generates it here.
+# The bearer token the runner API requires on every route. The token file the
+# rendered config is built from wins, matching the daemon's own precedence
+# (config first, RUNNER_API_TOKEN only as a fallback) — so exporting a
+# different RUNNER_API_TOKEN next to a token file cannot shadow the token the
+# daemon is actually using.
 runner_token() {
+  if [ -s "$runner_dir/api.token" ]; then
+    # printf '%s' + command substitution: the file's trailing newline would
+    # otherwise end up inside the Authorization header.
+    printf '%s' "$(cat "$runner_dir/api.token")"
+    return 0
+  fi
   if [ -n "${RUNNER_API_TOKEN:-}" ]; then printf '%s' "$RUNNER_API_TOKEN"; return 0; fi
-  [ -s "$runner_dir/api.token" ] || {
-    echo "fleet-deploy: no runner api token at $runner_dir/api.token" >&2
-    return 1
-  }
-  # printf '%s' + command substitution: the file's trailing newline would
-  # otherwise end up inside the Authorization header.
-  printf '%s' "$(cat "$runner_dir/api.token")"
+  echo "fleet-deploy: no runner api token at $runner_dir/api.token" >&2
+  return 1
 }
 
 # curl against the runner's API, with its token.
