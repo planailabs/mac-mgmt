@@ -128,10 +128,11 @@ action buttons that POST to the JSON endpoints. Auto-refreshes every
 Every route — `/status` and `/` included — requires the `[api] token`
 (or `RUNNER_API_TOKEN`) as `Authorization: Bearer <token>`; with no token
 configured the API answers 401 to everything. The page renders the same
-authenticated data as `/status`, so open it once as
-`http://127.0.0.1:9400/?token=<token>`: that renders the page and leaves an
-`HttpOnly`, `SameSite=Strict` cookie that the 5 s reload and the action
-buttons then carry.
+authenticated data as `/status`, so a browser signs in once at
+`http://127.0.0.1:9400/login` with that token (a form post, so the token
+never rides in a URL or the request log). The login leaves an `HttpOnly`,
+`SameSite=Strict` cookie that the page's 5 s reload and its action buttons
+then carry.
 
 ## Cloud-init endpoint (server side)
 

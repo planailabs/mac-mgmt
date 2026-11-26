@@ -67,7 +67,7 @@ fi
 # fleet-status.sh and `mac-mgmt-runner status` can read the same value.
 echo "== runner api token"
 if [ ! -s "$runner_dir/api.token" ]; then
-  openssl rand -hex 32 > "$runner_dir/api.token"
+  openssl rand -hex 32 | tr -d '\n' > "$runner_dir/api.token"
   chmod 600 "$runner_dir/api.token"
 fi
 

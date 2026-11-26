@@ -14,8 +14,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use rocket::http::{Cookie, SameSite, Status};
+use rocket::http::{Cookie, CookieJar, SameSite, Status};
 use rocket::request::Request;
+use rocket::response::Redirect;
 use rocket::response::content::RawHtml;
 use rocket::serde::json::Json;
 use rocket::{Shutdown, State};
@@ -24,9 +25,22 @@ use serde::{Deserialize, Serialize};
 use crate::orchestrator::{Orchestrator, StatusSnapshot};
 use crate::ui;
 
-/// Session cookie a `GET /?token=<token>` login leaves behind, so the
-/// dashboard's 5 s reload and its action buttons carry the token without
-/// keeping it in the URL.
+/// Browser login page. The token travels in the form body, not the URL, so it
+/// never reaches the request log (Rocket logs the full request target,
+/// query string included).
+const LOGIN_PAGE: &str = r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>mac-mgmt-runner</title></head>
+<body style="font-family:monospace;margin:3rem">
+<h1>mac-mgmt-runner</h1>
+<form method="post" action="/login">
+<label>API token <input type="password" name="token" autofocus autocomplete="current-password" required></label>
+<button type="submit">sign in</button>
+</form>
+</body></html>
+"#;
+
+/// Session cookie a `POST /login` leaves behind: the dashboard's 5 s reload
+/// and its action buttons then carry the token without it in the URL.
 const AUTH_COOKIE: &str = "runner_token";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -44,10 +58,9 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Whether the request carries `expected`: as `Authorization: Bearer`, as the
-/// dashboard cookie, or — for the dashboard login — as `?token=`, which also
-/// leaves the cookie behind for the panel's next reload. A bearer that is
-/// present but wrong denies, even when a valid cookie rides along.
+/// Whether the request carries `expected` as `Authorization: Bearer` or as the
+/// login cookie. A bearer that is present but wrong denies, even when a valid
+/// cookie rides along.
 fn is_authorized(req: &Request<'_>, expected: &str) -> bool {
     if let Some(bearer) = req
         .headers()
@@ -56,28 +69,9 @@ fn is_authorized(req: &Request<'_>, expected: &str) -> bool {
     {
         return constant_time_eq(bearer, expected);
     }
-    if req
-        .cookies()
+    req.cookies()
         .get(AUTH_COOKIE)
         .is_some_and(|c| constant_time_eq(c.value(), expected))
-    {
-        return true;
-    }
-    let login = req
-        .query_value::<&str>("token")
-        .and_then(|v| v.ok())
-        .is_some_and(|t| constant_time_eq(t, expected));
-    if login {
-        let token = expected.to_string();
-        req.cookies().add(
-            Cookie::build((AUTH_COOKIE, token))
-                .http_only(true)
-                .same_site(SameSite::Strict)
-                .path("/")
-                .build(),
-        );
-    }
-    login
 }
 
 /// Request guard for every endpoint. It fails closed: with no token
@@ -221,13 +215,47 @@ async fn api_shutdown(_auth: ApiAuth, shutdown: Shutdown) -> Json<Ack> {
 // ── HTML dashboard ─────────────────────────────────────────────────────
 
 /// The dashboard renders the same authenticated snapshot as `/status`, so it
-/// needs the token too. Open it once as `/?token=<token>`: the guard then
-/// leaves an `HttpOnly`, `SameSite=Strict` cookie that the 5 s reload and the
-/// action buttons (POSTs from the same page) carry.
+/// needs the token too. Sign in at `/login` once: the form post leaves an
+/// `HttpOnly`, `SameSite=Strict` cookie that the 5 s reload and the action
+/// buttons (POSTs from the same page) carry.
 #[rocket::get("/")]
 async fn ui_index(orch: &State<Arc<Orchestrator>>, _auth: ApiAuth) -> RawHtml<String> {
     let snap = orch.inner().snapshot().await;
     RawHtml(ui::render_index(&snap))
+}
+
+#[derive(rocket::FromForm)]
+struct LoginForm {
+    token: String,
+}
+
+/// Unauthenticated on purpose: it is how a browser obtains the cookie. The
+/// token arrives in the body, so a wrong one costs nothing and leaks nothing.
+#[rocket::get("/login")]
+async fn login_page() -> RawHtml<&'static str> {
+    RawHtml(LOGIN_PAGE)
+}
+
+#[rocket::post("/login", data = "<form>")]
+async fn login(
+    orch: &State<Arc<Orchestrator>>,
+    form: rocket::form::Form<LoginForm>,
+    cookies: &CookieJar<'_>,
+) -> Result<Redirect, Status> {
+    let Some(expected) = orch.config.api.resolved_token() else {
+        return Err(Status::Unauthorized);
+    };
+    if !constant_time_eq(&form.token, &expected) {
+        return Err(Status::Unauthorized);
+    }
+    cookies.add(
+        Cookie::build((AUTH_COOKIE, expected))
+            .http_only(true)
+            .same_site(SameSite::Strict)
+            .path("/")
+            .build(),
+    );
+    Ok(Redirect::to("/"))
 }
 
 pub fn build(orch: Arc<Orchestrator>) -> rocket::Rocket<rocket::Build> {
@@ -246,6 +274,8 @@ pub fn build(orch: Arc<Orchestrator>) -> rocket::Rocket<rocket::Build> {
         "/",
         rocket::routes![
             ui_index,
+            login_page,
+            login,
             api_status,
             api_provision,
             api_teardown,
@@ -441,10 +471,6 @@ client_key = "/nonexistent/key.pem"
         assert_eq!(c.get("/status").dispatch().status(), Status::Unauthorized);
         assert_eq!(c.get("/").dispatch().status(), Status::Unauthorized);
         assert_eq!(
-            c.get("/?token=anything").dispatch().status(),
-            Status::Unauthorized
-        );
-        assert_eq!(
             c.post("/teardown").dispatch().status(),
             Status::Unauthorized
         );
@@ -456,6 +482,14 @@ client_key = "/nonexistent/key.pem"
             c.get("/_test/guarded").dispatch().status(),
             Status::Unauthorized
         );
+        // No token configured means no way in, not even through the login form.
+        let resp = c
+            .post("/login")
+            .header(rocket::http::ContentType::Form)
+            .body("token=")
+            .dispatch();
+        assert_eq!(resp.status(), Status::Unauthorized);
+        assert!(resp.headers().get_one("Set-Cookie").is_none());
     }
 
     #[test]
@@ -509,10 +543,7 @@ client_key = "/nonexistent/key.pem"
     fn dashboard_login_sets_the_cookie_it_then_accepts() {
         let c = client(Some(TOKEN));
         assert_eq!(c.get("/").dispatch().status(), Status::Unauthorized);
-        assert_eq!(
-            c.get("/?token=wrong").dispatch().status(),
-            Status::Unauthorized
-        );
+        assert_eq!(c.get("/login").dispatch().status(), Status::Ok);
         assert_eq!(
             c.get("/")
                 .cookie(Cookie::new(AUTH_COOKIE, "wrong"))
@@ -521,8 +552,21 @@ client_key = "/nonexistent/key.pem"
             Status::Unauthorized
         );
 
-        let resp = c.get(format!("/?token={TOKEN}")).dispatch();
-        assert_eq!(resp.status(), Status::Ok);
+        // A wrong token slides off the form with no cookie.
+        let resp = c
+            .post("/login")
+            .header(rocket::http::ContentType::Form)
+            .body("token=wrong")
+            .dispatch();
+        assert_eq!(resp.status(), Status::Unauthorized);
+        assert!(resp.headers().get_one("Set-Cookie").is_none());
+
+        let resp = c
+            .post("/login")
+            .header(rocket::http::ContentType::Form)
+            .body(format!("token={TOKEN}"))
+            .dispatch();
+        assert_eq!(resp.status(), Status::SeeOther);
         let set_cookie = resp
             .headers()
             .get_one("Set-Cookie")
@@ -531,6 +575,12 @@ client_key = "/nonexistent/key.pem"
         assert!(set_cookie.contains(AUTH_COOKIE), "got: {set_cookie}");
         assert!(set_cookie.contains("HttpOnly"), "got: {set_cookie}");
         assert!(set_cookie.contains("SameSite=Strict"), "got: {set_cookie}");
+        // The cookie value is the token itself (that is what authenticates the
+        // reload), but neither the redirect target nor the logged request line
+        // carries it — those hold only the path and body-less URL.
+        let location = resp.headers().get_one("Location").unwrap_or_default();
+        assert!(!location.contains(TOKEN), "got: {location}");
+        assert_eq!(location, "/");
 
         // The reload the panel does every 5 s carries that cookie.
         let resp = c
@@ -538,6 +588,14 @@ client_key = "/nonexistent/key.pem"
             .cookie(Cookie::new(AUTH_COOKIE, TOKEN))
             .dispatch();
         assert_eq!(resp.status(), Status::Ok);
+        // A query token is no longer an accepted credential — it would end up
+        // in the request log. (A fresh client: the local one now holds the
+        // login cookie from above.)
+        let fresh = client(Some(TOKEN));
+        assert_eq!(
+            fresh.get(format!("/?token={TOKEN}")).dispatch().status(),
+            Status::Unauthorized
+        );
     }
 
     #[test]

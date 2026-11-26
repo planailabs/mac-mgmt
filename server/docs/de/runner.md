@@ -193,7 +193,7 @@ Der Runner stellt unter `GET /` (Standard `http://127.0.0.1:9400/`) ein Dashboar
 | `POST /reprovision/<key>` | Bestimmte Zelle neu provisionieren |
 | `POST /shutdown` | Sauberes Herunterfahren |
 
-Jede Route — `/status` und das Dashboard eingeschlossen — verlangt den Bearer-Token aus `[api] token` oder der Umgebungsvariable `RUNNER_API_TOKEN`, gesendet als `Authorization: Bearer <token>`; ist beides nicht gesetzt, antwortet die API auf alles mit 401 (sie schlägt geschlossen fehl). Das Dashboard zeigt dieselben Daten, öffnen Sie es daher einmal als `http://127.0.0.1:9400/?token=<token>`: das authentifiziert die Seite und hinterlässt ein `HttpOnly`- und `SameSite=Strict`-Cookie, das der 5-Sekunden-Reload und die Aktionsschaltflächen anschließend mitführen.
+Jede Route — `/status` und das Dashboard eingeschlossen — verlangt den Bearer-Token aus `[api] token` oder der Umgebungsvariable `RUNNER_API_TOKEN`, gesendet als `Authorization: Bearer <token>`; ist beides nicht gesetzt, antwortet die API auf alles mit 401 (sie schlägt geschlossen fehl). Das Dashboard zeigt dieselben Daten wie `/status`; ein Browser meldet sich daher einmal unter `/login` mit dem Token an: dieses Formular-POST hinterlässt ein `HttpOnly`- und `SameSite=Strict`-Cookie, das der 5-Sekunden-Reload und die Aktionsschaltflächen anschließend mitführen (der Token erscheint dabei nie in einer URL oder im Request-Log).
 
 ## NixOS-Deployment
 

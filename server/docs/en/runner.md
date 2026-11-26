@@ -193,7 +193,7 @@ The runner serves a dashboard at `GET /` (default `http://127.0.0.1:9400/`) show
 | `POST /reprovision/<key>` | Reprovision specific cell |
 | `POST /shutdown` | Graceful shutdown |
 
-Every route — `/status` and the dashboard included — requires the bearer token from `[api] token` or the `RUNNER_API_TOKEN` env var, sent as `Authorization: Bearer <token>`; with neither configured the API answers 401 to everything (it fails closed). The dashboard renders the same data, so open it once as `http://127.0.0.1:9400/?token=<token>`: that authenticates the page and leaves an `HttpOnly`, `SameSite=Strict` cookie that the 5 s reload and the action buttons then carry.
+Every route — `/status` and the dashboard included — requires the bearer token from `[api] token` or the `RUNNER_API_TOKEN` env var, sent as `Authorization: Bearer <token>`; with neither configured the API answers 401 to everything (it fails closed). The dashboard renders the same data and shows the same snapshot, so a browser signs in once at `/login` with the token: that form post leaves an `HttpOnly`, `SameSite=Strict` cookie which the 5 s reload and the action buttons then carry (the token never appears in a URL or the request log).
 
 ## NixOS deployment
 

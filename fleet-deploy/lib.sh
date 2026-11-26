@@ -64,7 +64,9 @@ runner_token() {
     echo "fleet-deploy: no runner api token at $runner_dir/api.token" >&2
     return 1
   }
-  cat "$runner_dir/api.token"
+  # printf '%s' + command substitution: the file's trailing newline would
+  # otherwise end up inside the Authorization header.
+  printf '%s' "$(cat "$runner_dir/api.token")"
 }
 
 # curl against the runner's API, with its token.
