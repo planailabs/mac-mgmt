@@ -209,7 +209,8 @@ The runner ships a NixOS module at `nixosModules.runner`:
     settings = {
       mgmt = {
         url = "https://mgmt.example.com:7378";
-        admin_token = "<ADMIN_TOKEN>";
+        # config-only: this value ends up in the (world-readable) Nix store
+        admin_token = "paste-the-real-token";
         organization_id = "00000000-0000-0000-0000-000000000000";
       };
       incus = {
