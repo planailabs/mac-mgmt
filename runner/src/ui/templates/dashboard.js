@@ -20,4 +20,7 @@ async function runAction(path, confirmMsg, evt) {
 
 // Auto-refresh: server stays authoritative, no DOM diffing. The reload — like
 // the POSTs above — carries the HttpOnly cookie the /?token= login set.
+// Drop that parameter once used, so the token stops riding in the URL bar and
+// browser history; replaceState does not reload.
+if (location.search.includes("token=")) history.replaceState(null, "", "/");
 setTimeout(() => window.location.reload(), 5000);

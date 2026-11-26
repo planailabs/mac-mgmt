@@ -94,6 +94,7 @@ Beim Start läuft ein Preflight-`GET /api/self`. Leitet die URL auf eine OIDC-An
 |---|---|---|
 | `bind` | `"127.0.0.1"` | Bind-Adresse für die lokale HTTP-API des Runners |
 | `port` | `9400` | Bind-Port |
+| `token` | *(keiner)* | Bearer-Token, den jede Route verlangt, `/status` und das Dashboard eingeschlossen. Wird von der Umgebungsvariable `RUNNER_API_TOKEN` überschrieben; ist beides nicht gesetzt, antwortet die API auf alles mit 401. Bevorzugen Sie `RUNNER_API_TOKEN` in einer `environmentFile` — ein Token in `settings` landet weltlesbar im Nix-Store |
 
 ### `[fleet]`
 
@@ -192,7 +193,7 @@ Der Runner stellt unter `GET /` (Standard `http://127.0.0.1:9400/`) ein Dashboar
 | `POST /reprovision/<key>` | Bestimmte Zelle neu provisionieren |
 | `POST /shutdown` | Sauberes Herunterfahren |
 
-Die HTTP-API hat keine Authentifizierung — an `127.0.0.1` binden und über SSH oder Firewall-Regeln zugänglich machen.
+Jede Route — `/status` und das Dashboard eingeschlossen — verlangt den Bearer-Token aus `[api] token` oder der Umgebungsvariable `RUNNER_API_TOKEN`, gesendet als `Authorization: Bearer <token>`; ist beides nicht gesetzt, antwortet die API auf alles mit 401 (sie schlägt geschlossen fehl). Das Dashboard zeigt dieselben Daten, öffnen Sie es daher einmal als `http://127.0.0.1:9400/?token=<token>`: das authentifiziert die Seite und hinterlässt ein `HttpOnly`- und `SameSite=Strict`-Cookie, das der 5-Sekunden-Reload und die Aktionsschaltflächen anschließend mitführen.
 
 ## NixOS-Deployment
 
@@ -216,6 +217,8 @@ Der Runner liefert ein NixOS-Modul unter `nixosModules.runner` mit:
       };
       matrix.ollama_model = "smollm2:1.7b";
     };
+    # Hier RUNNER_API_TOKEN=<Token> hinterlegen, nicht settings.api.token: der
+    # Nix-Store ist weltlesbar, und ohne Token antwortet die API auf alles mit 401.
     environmentFile = "/run/secrets/mac-mgmt-runner.env";
   };
 }

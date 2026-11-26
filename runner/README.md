@@ -81,8 +81,8 @@ matrix [--json]        Print the computed matrix without touching anything
 
 Subcommands other than `daemon` and `matrix` are thin HTTP clients that
 dial `http://{api.bind}:{api.port}` — default `127.0.0.1:9400` — and send the
-configured API token (`[api] token`, else `RUNNER_API_TOKEN`, else the token
-in the config the CLI was started with).
+API token from the config they were started with (`[api] token`, or
+`RUNNER_API_TOKEN` when the config has none).
 
 ### Status output
 
