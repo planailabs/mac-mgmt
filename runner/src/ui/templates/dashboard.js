@@ -18,5 +18,6 @@ async function runAction(path, confirmMsg, evt) {
   setTimeout(() => window.location.reload(), 400);
 }
 
-// Auto-refresh: server stays authoritative, no DOM diffing.
+// Auto-refresh: server stays authoritative, no DOM diffing. The reload — like
+// the POSTs above — carries the HttpOnly cookie the /?token= login set.
 setTimeout(() => window.location.reload(), 5000);

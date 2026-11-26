@@ -7,36 +7,33 @@
 //!   POST /teardown                    — destroy everything
 //!   POST /reprovision                 — pick a random cell and reprovision
 //!   POST /reprovision/<key>           — reprovision a specific cell
+//!
+//! Every route sits behind the same bearer token (`[api] token` or
+//! `RUNNER_API_TOKEN`); with no token configured the API denies everything.
 
 use std::sync::Arc;
 
 use anyhow::Result;
-use rocket::http::Status;
+use rocket::http::{Cookie, SameSite, Status};
+use rocket::request::Request;
+use rocket::response::content::RawHtml;
 use rocket::serde::json::Json;
 use rocket::{Shutdown, State};
 use serde::{Deserialize, Serialize};
 
-use rocket::response::content::RawHtml;
-
 use crate::orchestrator::{Orchestrator, StatusSnapshot};
 use crate::ui;
+
+/// Session cookie a `GET /?token=<token>` login leaves behind, so the
+/// dashboard's 5 s reload and its action buttons carry the token without
+/// keeping it in the URL.
+const AUTH_COOKIE: &str = "runner_token";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Ack {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-}
-
-/// The bearer token required for mutating endpoints, resolved from config or the
-/// RUNNER_API_TOKEN env var. `None` means no token is configured.
-fn expected_api_token(orch: &Orchestrator) -> Option<String> {
-    orch.config
-        .api
-        .token
-        .clone()
-        .or_else(|| std::env::var("RUNNER_API_TOKEN").ok())
-        .filter(|t| !t.is_empty())
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -47,40 +44,66 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Request guard enforcing the API bearer token on state-changing endpoints.
-/// When no token is configured the guard passes (loopback-only default); when
-/// one is configured a matching `Authorization: Bearer <token>` is required.
+/// Whether the request carries `expected`: as `Authorization: Bearer`, as the
+/// dashboard cookie, or — for the dashboard login — as `?token=`, which also
+/// leaves the cookie behind for the panel's next reload. A bearer that is
+/// present but wrong denies, even when a valid cookie rides along.
+fn is_authorized(req: &Request<'_>, expected: &str) -> bool {
+    if let Some(bearer) = req
+        .headers()
+        .get_one("authorization")
+        .and_then(|v| v.strip_prefix("Bearer "))
+    {
+        return constant_time_eq(bearer, expected);
+    }
+    if req
+        .cookies()
+        .get(AUTH_COOKIE)
+        .is_some_and(|c| constant_time_eq(c.value(), expected))
+    {
+        return true;
+    }
+    let login = req
+        .query_value::<&str>("token")
+        .and_then(|v| v.ok())
+        .is_some_and(|t| constant_time_eq(t, expected));
+    if login {
+        let token = expected.to_string();
+        req.cookies().add(
+            Cookie::build((AUTH_COOKIE, token))
+                .http_only(true)
+                .same_site(SameSite::Strict)
+                .path("/")
+                .build(),
+        );
+    }
+    login
+}
+
+/// Request guard for every endpoint. It fails closed: with no token
+/// configured (`[api] token` / RUNNER_API_TOKEN) each request is denied —
+/// this API provisions and destroys a live Incus fleet, and even its
+/// read-only routes carry cluster and instance ids.
 struct ApiAuth;
 
 #[rocket::async_trait]
 impl<'r> rocket::request::FromRequest<'r> for ApiAuth {
     type Error = ();
-    async fn from_request(
-        req: &'r rocket::Request<'_>,
-    ) -> rocket::request::Outcome<Self, Self::Error> {
+    async fn from_request(req: &'r Request<'_>) -> rocket::request::Outcome<Self, Self::Error> {
         let Some(orch) = req.rocket().state::<Arc<Orchestrator>>() else {
             return rocket::request::Outcome::Error((Status::InternalServerError, ()));
         };
-        match expected_api_token(orch) {
-            None => rocket::request::Outcome::Success(ApiAuth),
-            Some(expected) => {
-                let provided = req
-                    .headers()
-                    .get_one("authorization")
-                    .and_then(|v| v.strip_prefix("Bearer "));
-                match provided {
-                    Some(p) if constant_time_eq(p, &expected) => {
-                        rocket::request::Outcome::Success(ApiAuth)
-                    }
-                    _ => rocket::request::Outcome::Error((Status::Unauthorized, ())),
-                }
+        match orch.config.api.resolved_token() {
+            Some(expected) if is_authorized(req, &expected) => {
+                rocket::request::Outcome::Success(ApiAuth)
             }
+            _ => rocket::request::Outcome::Error((Status::Unauthorized, ())),
         }
     }
 }
 
 #[rocket::get("/status")]
-async fn api_status(orch: &State<Arc<Orchestrator>>) -> Json<StatusSnapshot> {
+async fn api_status(orch: &State<Arc<Orchestrator>>, _auth: ApiAuth) -> Json<StatusSnapshot> {
     Json(orch.inner().snapshot().await)
 }
 
@@ -197,38 +220,47 @@ async fn api_shutdown(_auth: ApiAuth, shutdown: Shutdown) -> Json<Ack> {
 
 // ── HTML dashboard ─────────────────────────────────────────────────────
 
+/// The dashboard renders the same authenticated snapshot as `/status`, so it
+/// needs the token too. Open it once as `/?token=<token>`: the guard then
+/// leaves an `HttpOnly`, `SameSite=Strict` cookie that the 5 s reload and the
+/// action buttons (POSTs from the same page) carry.
 #[rocket::get("/")]
-async fn ui_index(orch: &State<Arc<Orchestrator>>) -> RawHtml<String> {
+async fn ui_index(orch: &State<Arc<Orchestrator>>, _auth: ApiAuth) -> RawHtml<String> {
     let snap = orch.inner().snapshot().await;
     RawHtml(ui::render_index(&snap))
 }
 
-pub async fn serve(orch: Arc<Orchestrator>) -> Result<()> {
+pub fn build(orch: Arc<Orchestrator>) -> rocket::Rocket<rocket::Build> {
     let bind = orch.config.api.bind.clone();
     let port = orch.config.api.port;
+    if orch.config.api.resolved_token().is_none() {
+        tracing::warn!(
+            "runner API: no api.token / RUNNER_API_TOKEN configured — every request will be denied"
+        );
+    }
     let figment = rocket::Config::figment()
         .merge(("address", bind))
         .merge(("port", port))
         .merge(("log_level", "off"));
-    rocket::custom(figment)
-        .manage(orch)
-        .mount(
-            "/",
-            rocket::routes![
-                ui_index,
-                api_status,
-                api_provision,
-                api_teardown,
-                api_redeploy,
-                api_gc,
-                api_chaos,
-                api_reprovision_random,
-                api_reprovision_key,
-                api_shutdown,
-            ],
-        )
-        .launch()
-        .await?;
+    rocket::custom(figment).manage(orch).mount(
+        "/",
+        rocket::routes![
+            ui_index,
+            api_status,
+            api_provision,
+            api_teardown,
+            api_redeploy,
+            api_gc,
+            api_chaos,
+            api_reprovision_random,
+            api_reprovision_key,
+            api_shutdown,
+        ],
+    )
+}
+
+pub async fn serve(orch: Arc<Orchestrator>) -> Result<()> {
+    build(orch).launch().await?;
     Ok(())
 }
 
@@ -240,29 +272,25 @@ pub struct Cli {
 }
 
 impl Cli {
-    pub fn new(bind: &str, port: u16) -> Self {
-        let host = if bind == "0.0.0.0" || bind.is_empty() {
+    pub fn new(cfg: &crate::config::ApiConfig) -> Self {
+        let host = if cfg.bind == "0.0.0.0" || cfg.bind.is_empty() {
             "127.0.0.1"
         } else {
-            bind
+            cfg.bind.as_str()
         };
-        // Send the API token (if configured) on every request so mutating
-        // endpoints authorize. Matches the server-side RUNNER_API_TOKEN guard.
+        // Send the API token (from config or the environment) on every request:
+        // the daemon denies everything without it.
         let mut builder = reqwest::Client::builder();
-        if let Ok(token) = std::env::var("RUNNER_API_TOKEN") {
-            if !token.is_empty() {
-                let mut headers = reqwest::header::HeaderMap::new();
-                if let Ok(mut v) =
-                    reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
-                {
-                    v.set_sensitive(true);
-                    headers.insert(reqwest::header::AUTHORIZATION, v);
-                    builder = builder.default_headers(headers);
-                }
+        if let Some(token) = cfg.resolved_token() {
+            let mut headers = reqwest::header::HeaderMap::new();
+            if let Ok(mut v) = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}")) {
+                v.set_sensitive(true);
+                headers.insert(reqwest::header::AUTHORIZATION, v);
+                builder = builder.default_headers(headers);
             }
         }
         Self {
-            base: format!("http://{host}:{port}"),
+            base: format!("http://{host}:{}", cfg.port),
             http: builder.build().unwrap_or_default(),
         }
     }
@@ -342,7 +370,175 @@ impl Cli {
 
 #[cfg(test)]
 mod auth_tests {
-    use super::constant_time_eq;
+    use super::*;
+    use crate::incus::IncusClient;
+    use crate::mgmt::MgmtClient;
+    use rocket::http::Cookie;
+    use rocket::local::blocking::Client;
+    use uuid::Uuid;
+
+    const TOKEN: &str = "s3cret-token";
+
+    /// A route that only the guard protects — proves a matching bearer reaches
+    /// a mutating handler without touching the fleet.
+    #[rocket::get("/_test/guarded")]
+    fn guarded(_auth: ApiAuth) -> &'static str {
+        "reached"
+    }
+
+    fn orchestrator(token: Option<&str>) -> Arc<Orchestrator> {
+        // `main` installs the provider; reqwest/rustls panics without it.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let mut cfg: crate::config::RunnerConfig = toml::from_str(
+            r#"
+[mgmt]
+url = "http://127.0.0.1:1"
+admin_token = "test"
+organization_id = "00000000-0000-0000-0000-000000000000"
+
+[incus]
+url = "https://127.0.0.1:1"
+client_cert = "/nonexistent/cert.pem"
+client_key = "/nonexistent/key.pem"
+"#,
+        )
+        .expect("test config parses");
+        cfg.api.token = token.map(str::to_string);
+        cfg.fleet.state_path =
+            std::env::temp_dir().join(format!("runner-api-test-{}.json", Uuid::new_v4()));
+
+        // The Incus client needs a parseable cert+key PEM at construction time.
+        let key = rcgen::KeyPair::generate().expect("generate test key");
+        let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
+            .expect("cert params")
+            .self_signed(&key)
+            .expect("self-sign test cert");
+        let pem = format!("{}\n{}", cert.pem(), key.serialize_pem());
+        let incus = IncusClient::new("https://127.0.0.1:1", "test", pem.as_bytes(), None)
+            .expect("test incus client");
+        let mgmt = MgmtClient::new("http://127.0.0.1:1", "test", Uuid::nil()).expect("mgmt client");
+        Arc::new(Orchestrator::new(cfg, mgmt, incus).expect("orchestrator"))
+    }
+
+    fn client(token: Option<&str>) -> Client {
+        let rocket = build(orchestrator(token)).mount("/", rocket::routes![guarded]);
+        Client::tracked(rocket).expect("valid rocket instance")
+    }
+
+    /// The environment can supply the token, so a "no token" test is only
+    /// meaningful when it is unset (as it is for `cargo test` and the daemon).
+    fn env_token_set() -> bool {
+        std::env::var_os("RUNNER_API_TOKEN").is_some()
+    }
+
+    #[test]
+    fn no_configured_token_denies_every_route() {
+        if env_token_set() {
+            eprintln!("RUNNER_API_TOKEN is set — skipping the no-token case");
+            return;
+        }
+        let c = client(None);
+        assert_eq!(c.get("/status").dispatch().status(), Status::Unauthorized);
+        assert_eq!(c.get("/").dispatch().status(), Status::Unauthorized);
+        assert_eq!(
+            c.get("/?token=anything").dispatch().status(),
+            Status::Unauthorized
+        );
+        assert_eq!(
+            c.post("/teardown").dispatch().status(),
+            Status::Unauthorized
+        );
+        assert_eq!(
+            c.post("/reprovision/any-cell").dispatch().status(),
+            Status::Unauthorized
+        );
+        assert_eq!(
+            c.get("/_test/guarded").dispatch().status(),
+            Status::Unauthorized
+        );
+    }
+
+    #[test]
+    fn configured_token_requires_the_matching_bearer() {
+        let c = client(Some(TOKEN));
+        // Missing and wrong bearers are rejected everywhere.
+        assert_eq!(c.get("/status").dispatch().status(), Status::Unauthorized);
+        assert_eq!(
+            c.get("/status")
+                .header(rocket::http::Header::new("Authorization", "Bearer nope"))
+                .dispatch()
+                .status(),
+            Status::Unauthorized
+        );
+        assert_eq!(
+            c.get("/_test/guarded")
+                .header(rocket::http::Header::new("Authorization", "Bearer nope"))
+                .dispatch()
+                .status(),
+            Status::Unauthorized
+        );
+        assert_eq!(
+            c.post("/teardown")
+                .header(rocket::http::Header::new("Authorization", "Bearer nope"))
+                .dispatch()
+                .status(),
+            Status::Unauthorized
+        );
+        // The right bearer gets the snapshot and reaches guarded handlers.
+        let resp = c
+            .get("/status")
+            .header(rocket::http::Header::new(
+                "Authorization",
+                format!("Bearer {TOKEN}"),
+            ))
+            .dispatch();
+        assert_eq!(resp.status(), Status::Ok);
+        assert!(resp.into_string().unwrap().contains("total_cells"));
+        let resp = c
+            .get("/_test/guarded")
+            .header(rocket::http::Header::new(
+                "Authorization",
+                format!("Bearer {TOKEN}"),
+            ))
+            .dispatch();
+        assert_eq!(resp.status(), Status::Ok);
+        assert_eq!(resp.into_string().unwrap(), "reached");
+    }
+
+    #[test]
+    fn dashboard_login_sets_the_cookie_it_then_accepts() {
+        let c = client(Some(TOKEN));
+        assert_eq!(c.get("/").dispatch().status(), Status::Unauthorized);
+        assert_eq!(
+            c.get("/?token=wrong").dispatch().status(),
+            Status::Unauthorized
+        );
+        assert_eq!(
+            c.get("/")
+                .cookie(Cookie::new(AUTH_COOKIE, "wrong"))
+                .dispatch()
+                .status(),
+            Status::Unauthorized
+        );
+
+        let resp = c.get(format!("/?token={TOKEN}")).dispatch();
+        assert_eq!(resp.status(), Status::Ok);
+        let set_cookie = resp
+            .headers()
+            .get_one("Set-Cookie")
+            .expect("login sets a cookie")
+            .to_string();
+        assert!(set_cookie.contains(AUTH_COOKIE), "got: {set_cookie}");
+        assert!(set_cookie.contains("HttpOnly"), "got: {set_cookie}");
+        assert!(set_cookie.contains("SameSite=Strict"), "got: {set_cookie}");
+
+        // The reload the panel does every 5 s carries that cookie.
+        let resp = c
+            .get("/")
+            .cookie(Cookie::new(AUTH_COOKIE, TOKEN))
+            .dispatch();
+        assert_eq!(resp.status(), Status::Ok);
+    }
 
     #[test]
     fn constant_time_eq_matches_semantics() {

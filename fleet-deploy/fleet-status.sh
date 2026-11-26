@@ -7,7 +7,7 @@ echo "== services =="
 "$_here/check.sh"
 echo
 echo "== runner cells =="
-if curl -fsS -m 30 http://127.0.0.1:9400/status -o /tmp/fleet-status.json 2>/dev/null; then
+if runner_curl -fsS -m 30 "http://127.0.0.1:$RUNNER_PORT/status" -o /tmp/fleet-status.json 2>/dev/null; then
   python3 - <<'PY'
 import json
 d = json.load(open('/tmp/fleet-status.json'))

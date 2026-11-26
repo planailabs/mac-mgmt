@@ -3,9 +3,13 @@
 set -eu
 . "$(dirname "$0")/lib.sh"
 
-for entry in "xzar $XZAR_PORT /" "server $SERVER_PORT /api/server-info" "runner 9400 /status"; do
+for entry in "xzar $XZAR_PORT /" "server $SERVER_PORT /api/server-info" "runner $RUNNER_PORT /status"; do
   set -- $entry
-  code=$(curl -sS -m 30 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$2$3" 2>/dev/null || true)
+  if [ "$1" = runner ]; then
+    code=$(runner_curl -sS -m 30 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$2$3" 2>/dev/null || true)
+  else
+    code=$(curl -sS -m 30 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$2$3" 2>/dev/null || true)
+  fi
   case "$code" in 2*|3*) ;; *) code="DOWN (${code:-no answer})" ;; esac
   echo "$1: $code"
 done
@@ -20,10 +24,10 @@ psql "$MACMGMT_DSN" -Atc "select instance_id, hostname, version, reported_at fro
 # cloud-init baked in (the runner's mgmt.public_url) — when it cannot, the
 # cluster is deployable but dead, and only the runner's own view shows it.
 echo "--- instance view ---"
-code=$(curl -sS -m 30 -o /dev/null -w '%{http_code}' "http://127.0.0.1:9400/status" 2>/dev/null || true)
+code=$(runner_curl -sS -m 30 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$RUNNER_PORT/status" 2>/dev/null || true)
 case "$code" in
   2*)
-    curl -sS -m 30 http://127.0.0.1:9400/status | python3 -c '
+    runner_curl -sS -m 30 "http://127.0.0.1:$RUNNER_PORT/status" | python3 -c '
 import json, sys
 
 d = json.load(sys.stdin)

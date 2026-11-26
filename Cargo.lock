@@ -9169,6 +9169,7 @@ dependencies = [
  "mac-mgmt-common",
  "mustache",
  "rand 0.8.6",
+ "rcgen",
  "reqwest 0.13.2",
  "rocket",
  "russh",
