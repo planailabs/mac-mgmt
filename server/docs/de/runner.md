@@ -209,7 +209,8 @@ Der Runner liefert ein NixOS-Modul unter `nixosModules.runner` mit:
     settings = {
       mgmt = {
         url = "https://mgmt.example.com:7378";
-        admin_token = "<ADMIN_TOKEN>";
+        # nur in der Config: dieser Wert landet weltlesbar im Nix-Store
+        admin_token = "hier-den-echten-token-eintragen";
         organization_id = "00000000-0000-0000-0000-000000000000";
       };
       incus = {
