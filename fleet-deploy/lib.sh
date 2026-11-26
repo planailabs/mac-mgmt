@@ -56,6 +56,25 @@ state_file="$runner_dir/state.json"
 # The server binary must run from dx's output dir: it serves ./public from cwd.
 server_run_dir="$checkout/target/dx/mac-mgmt-server/release/web"
 
+# The bearer token the runner API requires on every route. The runner reads it
+# from its config (or RUNNER_API_TOKEN); setup.sh generates it here.
+runner_token() {
+  if [ -n "${RUNNER_API_TOKEN:-}" ]; then printf '%s' "$RUNNER_API_TOKEN"; return 0; fi
+  [ -s "$runner_dir/api.token" ] || {
+    echo "fleet-deploy: no runner api token at $runner_dir/api.token" >&2
+    return 1
+  }
+  # printf '%s' + command substitution: the file's trailing newline would
+  # otherwise end up inside the Authorization header.
+  printf '%s' "$(cat "$runner_dir/api.token")"
+}
+
+# curl against the runner's API, with its token.
+runner_curl() {
+  _token=$(runner_token) || return 1
+  curl -H "Authorization: Bearer $_token" "$@"
+}
+
 incus() {
   ssh -o BatchMode=yes "$INCUS_SSH" "$@"
 }

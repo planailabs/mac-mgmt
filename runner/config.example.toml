@@ -35,6 +35,11 @@ name_prefix = "mmr-"
 [api]
 bind = "127.0.0.1"
 port = 9400
+# Bearer token every route requires, /status and the dashboard included: the
+# API provisions and destroys a live Incus fleet. Overridden by the
+# RUNNER_API_TOKEN env var when this is unset; with neither the API answers
+# 401 to everything.
+# token = "<random hex, e.g. openssl rand -hex 32>"
 
 [fleet]
 reconcile_interval = "1m"

@@ -94,6 +94,7 @@ A preflight `GET /api/self` runs at startup. If the URL redirects to an OIDC sig
 |---|---|---|
 | `bind` | `"127.0.0.1"` | Bind address for the runner's local HTTP API |
 | `port` | `9400` | Bind port |
+| `token` | *(none)* | Bearer token every route requires, `/status` and the dashboard included. Overridden by the `RUNNER_API_TOKEN` env var; with neither set the API answers 401 to everything. Prefer `RUNNER_API_TOKEN` in an `environmentFile` — a token in `settings` lands world-readable in the Nix store |
 
 ### `[fleet]`
 
@@ -192,7 +193,7 @@ The runner serves a dashboard at `GET /` (default `http://127.0.0.1:9400/`) show
 | `POST /reprovision/<key>` | Reprovision specific cell |
 | `POST /shutdown` | Graceful shutdown |
 
-No auth on the HTTP API — bind to `127.0.0.1` and expose via SSH or firewall rules.
+Every route — `/status` and the dashboard included — requires the bearer token from `[api] token` or the `RUNNER_API_TOKEN` env var, sent as `Authorization: Bearer <token>`; with neither configured the API answers 401 to everything (it fails closed). The dashboard renders the same data and shows the same snapshot, so a browser signs in once at `/login` with the token: that form post leaves an `HttpOnly`, `SameSite=Strict` cookie which the 5 s reload and the action buttons then carry (the token never appears in a URL or the request log).
 
 ## NixOS deployment
 
@@ -216,6 +217,8 @@ The runner ships a NixOS module at `nixosModules.runner`:
       };
       matrix.ollama_model = "smollm2:1.7b";
     };
+    # Put RUNNER_API_TOKEN=<token> in here, not settings.api.token: the Nix
+    # store is world-readable, and without a token the API answers 401 to all.
     environmentFile = "/run/secrets/mac-mgmt-runner.env";
   };
 }

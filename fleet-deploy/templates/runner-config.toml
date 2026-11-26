@@ -31,6 +31,10 @@ name_prefix = "@INSTANCE_PREFIX@"
 [api]
 bind = "127.0.0.1"
 port = @RUNNER_PORT@
+# Bearer token every route requires (the API provisions and destroys the
+# fleet). setup.sh generates it into @FLEET_DIR@/runner/api.token; the runner
+# denies every request when this is empty.
+token = "@RUNNER_API_TOKEN@"
 
 [fleet]
 reconcile_interval = "1m"

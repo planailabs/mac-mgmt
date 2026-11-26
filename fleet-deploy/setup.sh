@@ -62,6 +62,15 @@ if [ ! -s "$xzar_dir/api.token" ]; then
   chmod 600 "$xzar_dir/api.token"
 fi
 
+# The runner's API token: it can teardown the fleet, so every route (including
+# /status) requires it. Kept next to the rendered config so check.sh,
+# fleet-status.sh and `mac-mgmt-runner status` can read the same value.
+echo "== runner api token"
+if [ ! -s "$runner_dir/api.token" ]; then
+  openssl rand -hex 32 | tr -d '\n' > "$runner_dir/api.token"
+  chmod 600 "$runner_dir/api.token"
+fi
+
 echo "== seed the server database (creates the admin token and organization)"
 "$_here/seed.sh"
 organization_id=$(psql -d macmgmt -tAc "select id from organizations where name='Reagent Fleet'")
@@ -92,6 +101,7 @@ render() {
       -e "s|@INCUS_CLIENT_KEY@|$INCUS_CLIENT_KEY|g" \
       -e "s|@DAEMON_SYSTEM@|$DAEMON_SYSTEM|g" \
       -e "s|@XZAR_TOKEN@|$(cat "$xzar_dir/api.token")|g" \
+      -e "s|@RUNNER_API_TOKEN@|$(cat "$runner_dir/api.token")|g" \
       -e "s|@XZAR_PUBLIC_KEY@|$(cat "$xzar_dir/signing-pub-key.pem")|g" \
       "$src" > "$dst"
   chmod 600 "$dst"
@@ -100,3 +110,8 @@ render() {
 render "$_here/templates/server-config.toml" "$server_dir/config.toml"
 render "$_here/templates/runner-config.toml" "$runner_dir/config.toml"
 render "$_here/templates/xzar-config.yaml" "$xzar_dir/config.yaml"
+
+# A kept config may predate the token: its runner answers 401 to everything
+# until the token is added, so say so here instead of at first health check.
+grep -q '^[[:space:]]*token[[:space:]]*=' "$runner_dir/config.toml" ||
+  echo "  WARNING: $runner_dir/config.toml has no [api] token — the runner API denies every request; add token = \"\$(cat $runner_dir/api.token)\" to its [api] section" >&2

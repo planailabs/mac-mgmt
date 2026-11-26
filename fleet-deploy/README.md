@@ -44,8 +44,11 @@ seed.sh              admin token, organization, daemon_versions row
 2. Copy `.env.example` to `.env` and fill it in.
 
 3. `./setup.sh` — creates the directories, the Incus client certificate (and
-   trusts it on the host), both databases, the xzar signing key, renders the
-   three configs from `templates/`, and seeds the server database.
+   trusts it on the host), both databases, the xzar signing key, the runner's
+   API token (`$FLEET_DIR/runner/api.token`, 0600), renders the three configs
+   from `templates/`, and seeds the server database. The runner API answers
+   401 to every request without that token; `check.sh` and `fleet-status.sh`
+   send it from `lib.sh`'s `runner_curl`.
 
 4. `./publish-daemon.sh` — puts the daemon binary in the local xzar as
    `daemon/<version>/<system>`. Without this, cloud-init cannot resolve a

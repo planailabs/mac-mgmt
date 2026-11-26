@@ -80,7 +80,9 @@ matrix [--json]        Print the computed matrix without touching anything
 ```
 
 Subcommands other than `daemon` and `matrix` are thin HTTP clients that
-dial `http://{api.bind}:{api.port}` — default `127.0.0.1:9400`.
+dial `http://{api.bind}:{api.port}` — default `127.0.0.1:9400` — and send the
+API token from the config they were started with (`[api] token`, or
+`RUNNER_API_TOKEN` when the config has none).
 
 ### Status output
 
@@ -121,8 +123,16 @@ POST /shutdown
 a per-cell table (stage, node count, cluster id, instance names/ids,
 heartbeat freshness + probe summary, deploy-failure counter) and
 action buttons that POST to the JSON endpoints. Auto-refreshes every
-5 seconds. No auth — bind to `127.0.0.1` and expose via SSH / unix
-firewall.
+5 seconds.
+
+Every route — `/status` and `/` included — requires the `[api] token`
+(or `RUNNER_API_TOKEN`) as `Authorization: Bearer <token>`; with no token
+configured the API answers 401 to everything. The page renders the same
+authenticated data as `/status`, so a browser signs in once at
+`http://127.0.0.1:9400/login` with that token (a form post, so the token
+never rides in a URL or the request log). The login leaves an `HttpOnly`,
+`SameSite=Strict` cookie that the page's 5 s reload and its action buttons
+then carry.
 
 ## Cloud-init endpoint (server side)
 

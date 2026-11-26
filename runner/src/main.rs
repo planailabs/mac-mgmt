@@ -177,7 +177,7 @@ async fn build_orchestrator(cfg: RunnerConfig) -> Result<Orchestrator> {
 }
 
 async fn cmd_status(cfg: &RunnerConfig, json: bool) -> Result<()> {
-    let cli = api::Cli::new(&cfg.api.bind, cfg.api.port);
+    let cli = api::Cli::new(&cfg.api);
     let snap = cli.status().await.context("dialing runner daemon")?;
     if json {
         println!("{}", serde_json::to_string_pretty(&snap)?);
@@ -233,7 +233,7 @@ async fn cmd_status(cfg: &RunnerConfig, json: bool) -> Result<()> {
 }
 
 async fn cmd_provision(cfg: &RunnerConfig) -> Result<()> {
-    let cli = api::Cli::new(&cfg.api.bind, cfg.api.port);
+    let cli = api::Cli::new(&cfg.api);
     let ack = cli.provision().await.context("dialing runner daemon")?;
     println!("provision: ok={}", ack.ok);
     Ok(())
@@ -244,7 +244,7 @@ async fn cmd_teardown(cfg: &RunnerConfig, yes: bool) -> Result<()> {
         eprintln!("teardown will delete every provisioned cell. Re-run with --yes to confirm.");
         anyhow::bail!("teardown not confirmed");
     }
-    let cli = api::Cli::new(&cfg.api.bind, cfg.api.port);
+    let cli = api::Cli::new(&cfg.api);
     let ack = cli.teardown().await.context("dialing runner daemon")?;
     println!("teardown: ok={}", ack.ok);
     Ok(())
@@ -260,21 +260,21 @@ async fn cmd_redeploy(cfg: &RunnerConfig, yes: bool) -> Result<()> {
         );
         anyhow::bail!("redeploy not confirmed");
     }
-    let cli = api::Cli::new(&cfg.api.bind, cfg.api.port);
+    let cli = api::Cli::new(&cfg.api);
     let ack = cli.redeploy().await.context("dialing runner daemon")?;
     println!("redeploy: ok={}", ack.ok);
     Ok(())
 }
 
 async fn cmd_gc(cfg: &RunnerConfig) -> Result<()> {
-    let cli = api::Cli::new(&cfg.api.bind, cfg.api.port);
+    let cli = api::Cli::new(&cfg.api);
     let ack = cli.gc().await.context("dialing runner daemon")?;
     println!("gc: ok={}", ack.ok);
     Ok(())
 }
 
 async fn cmd_chaos(cfg: &RunnerConfig) -> Result<()> {
-    let cli = api::Cli::new(&cfg.api.bind, cfg.api.port);
+    let cli = api::Cli::new(&cfg.api);
     let ack = cli.chaos().await.context("dialing runner daemon")?;
     println!(
         "chaos: ok={} {}",
@@ -285,7 +285,7 @@ async fn cmd_chaos(cfg: &RunnerConfig) -> Result<()> {
 }
 
 async fn cmd_reprovision(cfg: &RunnerConfig, key: Option<&str>) -> Result<()> {
-    let cli = api::Cli::new(&cfg.api.bind, cfg.api.port);
+    let cli = api::Cli::new(&cfg.api);
     let ack = cli
         .reprovision(key)
         .await

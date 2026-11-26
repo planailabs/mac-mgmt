@@ -79,10 +79,10 @@ pub struct ApiConfig {
     /// Bind port.
     #[serde(default = "default_api_port")]
     pub port: u16,
-    /// Bearer token required on state-changing endpoints. When set (here or via
-    /// the RUNNER_API_TOKEN env var) every mutating request must present it, so
-    /// a co-located process can't teardown the fleet. Read-only /status stays
-    /// open. Unset preserves the historical loopback-only behavior.
+    /// Bearer token every API request must present, from here or the
+    /// RUNNER_API_TOKEN env var. Unset is fail-closed: the API then answers 401
+    /// to everything, because it can provision and destroy a live Incus fleet
+    /// and its /status exposes cluster and instance ids.
     #[serde(default)]
     pub token: Option<String>,
 }
@@ -95,6 +95,25 @@ impl Default for ApiConfig {
             token: None,
         }
     }
+}
+
+impl ApiConfig {
+    /// The token the API requires, from the config or `RUNNER_API_TOKEN`.
+    /// `None` means none is configured and every request is denied.
+    pub fn resolved_token(&self) -> Option<String> {
+        resolve_token(
+            self.token.as_deref(),
+            std::env::var("RUNNER_API_TOKEN").ok(),
+        )
+    }
+}
+
+/// Config wins over the environment; an empty value counts as unset.
+fn resolve_token(configured: Option<&str>, env: Option<String>) -> Option<String> {
+    configured
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .or(env.filter(|t| !t.is_empty()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -320,6 +339,26 @@ client_key = "/tmp/k"
         t.push_str("\n[matrix]\ncluster_sizes = [1]\n");
         let cfg: RunnerConfig = toml::from_str(&t).expect("parse");
         assert_eq!(cfg.matrix.cluster_sizes, vec![1]);
+    }
+
+    #[test]
+    fn token_resolves_config_first_then_env() {
+        assert_eq!(
+            resolve_token(Some("cfg"), Some("env".into())).as_deref(),
+            Some("cfg")
+        );
+        assert_eq!(
+            resolve_token(None, Some("env".into())).as_deref(),
+            Some("env")
+        );
+        assert_eq!(resolve_token(None, None), None);
+        // An empty token is no token: the API must stay fail-closed.
+        assert_eq!(
+            resolve_token(Some(""), Some("env".into())).as_deref(),
+            Some("env")
+        );
+        assert_eq!(resolve_token(Some(""), None), None);
+        assert_eq!(resolve_token(None, Some(String::new())), None);
     }
 }
 
