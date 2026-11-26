@@ -94,7 +94,7 @@ A preflight `GET /api/self` runs at startup. If the URL redirects to an OIDC sig
 |---|---|---|
 | `bind` | `"127.0.0.1"` | Bind address for the runner's local HTTP API |
 | `port` | `9400` | Bind port |
-| `token` | *(none)* | Bearer token every route requires, `/status` and the dashboard included. Overridden by the `RUNNER_API_TOKEN` env var; with neither set the API answers 401 to everything. Prefer `RUNNER_API_TOKEN` in an `environmentFile` — a token in `settings` lands world-readable in the Nix store |
+| `token` | *(none)* | Bearer token every route requires, `/status` and the dashboard included. Takes precedence over the `RUNNER_API_TOKEN` env var, which only applies when the config has none; with neither set the API answers 401 to everything. Prefer `RUNNER_API_TOKEN` in an `environmentFile` — a token in `settings` lands world-readable in the Nix store |
 
 ### `[fleet]`
 
@@ -183,6 +183,8 @@ The runner serves a dashboard at `GET /` (default `http://127.0.0.1:9400/`) show
 | Endpoint | Description |
 |---|---|
 | `GET /` | HTML dashboard |
+| `GET /login` | Sign-in form for the dashboard (the only unauthenticated route) |
+| `POST /login` | Takes the token in the form body, sets the session cookie, redirects to `/` |
 | `GET /status` | JSON snapshot |
 | `POST /provision` | Trigger reconcile |
 | `POST /teardown` | Destroy all cells + pause |
@@ -193,7 +195,7 @@ The runner serves a dashboard at `GET /` (default `http://127.0.0.1:9400/`) show
 | `POST /reprovision/<key>` | Reprovision specific cell |
 | `POST /shutdown` | Graceful shutdown |
 
-Every route — `/status` and the dashboard included — requires the bearer token from `[api] token` or the `RUNNER_API_TOKEN` env var, sent as `Authorization: Bearer <token>`; with neither configured the API answers 401 to everything (it fails closed). The dashboard renders the same data and shows the same snapshot, so a browser signs in once at `/login` with the token: that form post leaves an `HttpOnly`, `SameSite=Strict` cookie which the 5 s reload and the action buttons then carry (the token never appears in a URL or the request log).
+Every route except `/login` — `/status` and the dashboard included — requires the bearer token from `[api] token`, or from the `RUNNER_API_TOKEN` env var when the config has none, sent as `Authorization: Bearer <token>`; with neither configured the API answers 401 to everything (it fails closed). The dashboard renders the same data and shows the same snapshot, so a browser signs in once at `/login` with the token: that form post leaves an `HttpOnly`, `SameSite=Strict` cookie which the 5 s reload and the action buttons then carry (the token never appears in a URL or the request log).
 
 ## NixOS deployment
 
