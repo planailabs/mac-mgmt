@@ -171,7 +171,7 @@ Einstellungen für den KI-gestützten Agent zur automatischen Behebung. Details 
 | `auto_trigger` | *keiner* | Automatisch ausgelöste Healer-Sitzungen aktivieren, wenn ein Service dauerhaft fehlerhaft bleibt |
 | `auto_trigger_provider` | *keiner* | Cloud-Provider für automatisch ausgelöste Sitzungen (z. B. `"anthropic"`) |
 | `auto_trigger_model` | *keines* | Modell für automatisch ausgelöste Sitzungen (z. B. `"claude-sonnet-4-6"`) |
-| `auto_approve` | *keiner* | Behebungsaktionen automatisch genehmigen (Genehmigungsschritt überspringen) |
+| `auto_approve` | `false` | Behebungsaktionen automatisch genehmigen (Genehmigungsschritt überspringen). Unbeaufsichtigte, automatisch ausgelöste Sitzungen diagnostizieren nur, solange dies nicht `true` ist |
 | `fix_provider` | *keiner* | Provider des Fix-Modells für die Behebungsphase |
 | `fix_model` | *keines* | Modell für die Behebungsphase |
 

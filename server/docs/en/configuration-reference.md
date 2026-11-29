@@ -171,7 +171,7 @@ Settings for the AI-powered auto-remediation agent. See [Healer](/docs/healer) f
 | `auto_trigger` | *none* | Enable auto-triggered healer sessions when a service stays unhealthy |
 | `auto_trigger_provider` | *none* | Cloud provider for auto-triggered sessions (e.g. `"anthropic"`) |
 | `auto_trigger_model` | *none* | Model for auto-triggered sessions (e.g. `"claude-sonnet-4-6"`) |
-| `auto_approve` | *none* | Auto-approve remediation actions (skip the approval gate) |
+| `auto_approve` | `false` | Auto-approve remediation actions (skip the approval gate). Unattended auto-triggered sessions are diagnosis-only unless this is `true` |
 | `fix_provider` | *none* | Provider for the fix-model used during the remediation phase |
 | `fix_model` | *none* | Model for the remediation phase |
 

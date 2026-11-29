@@ -28,6 +28,26 @@ pub struct AutoTriggerConfig {
 
 use crate::api::healer_routes::cluster_healer_config;
 
+/// Relay scopes an unattended session gets while a human (or a cluster's
+/// explicit opt-in) still gates remediation: observe only, nothing that writes.
+const DIAGNOSIS_SCOPES: &[&str] = &["files:read", "logs:read"];
+
+/// Relay scopes for a session that may remediate. Minted for an unattended
+/// session only when its cluster opted in with `auto_approve = true`; an
+/// approved session gets them on resume (`ServerSessionFactory::build_access`).
+const REMEDIATION_SCOPES: &[&str] = &["files:read", "files:write", "shell:exec", "logs:read"];
+
+/// Relay scopes a session gets. A diagnosis-only session never holds a write
+/// scope; the wider set is re-minted on resume after a human approves
+/// (`ServerSessionFactory::build_access`).
+fn healer_scopes(auto_approve: bool) -> &'static [&'static str] {
+    if auto_approve {
+        REMEDIATION_SCOPES
+    } else {
+        DIAGNOSIS_SCOPES
+    }
+}
+
 /// Run the auto-trigger background loop. Never returns.
 pub async fn run_auto_trigger_loop(
     pool: PgPool,
@@ -248,11 +268,13 @@ async fn build_spawn_request(
         .filter(|u| !u.is_empty())
         .ok_or_else(|| anyhow::anyhow!("no relay URL for instance {instance_id}"))?;
 
-    // Build relay access for the session
+    // Build relay access for the session. Unattended means diagnosis-only:
+    // remediation needs the cluster's explicit `auto_approve = true`.
+    let auto_approve = cluster_healer.auto_approve.unwrap_or(false);
+    let scopes = healer_scopes(auto_approve);
     let pg_store = mac_mgmt_healer::store::pg::PgHealerStore::new(pool.clone());
-    let healer_scopes: &[&str] = &["files:read", "files:write", "shell:exec", "logs:read"];
     let (proxy_token, proxy_expires) = pg_store
-        .mint_proxy_token_scoped(cluster_id, None, Some(healer_scopes))
+        .mint_proxy_token_scoped(cluster_id, None, Some(scopes))
         .await?;
     let relay_client = std::sync::Arc::new(mac_mgmt_healer::relay_client::RelayClient::new(
         relay_url.clone(),
@@ -340,8 +362,9 @@ async fn build_spawn_request(
         label: Some("auto-triggered".to_string()),
         token_budget: None,
         proxy_expires: Some(proxy_expires),
-        // Priority: cluster config > server global
-        auto_approve: cluster_healer.auto_approve.unwrap_or(true),
+        // Priority: cluster config > server global. Unattended sessions are
+        // diagnosis-only unless the cluster explicitly opts in to remediation.
+        auto_approve,
         fix_provider: cluster_healer
             .fix_provider
             .clone()
@@ -358,8 +381,42 @@ async fn build_spawn_request(
 
 #[cfg(test)]
 mod tests {
-    use super::instance_is_unhealthy;
+    use super::{DIAGNOSIS_SCOPES, REMEDIATION_SCOPES, healer_scopes, instance_is_unhealthy};
+    use mac_mgmt_common::HealerClusterConfig;
     use serde_json::json;
+
+    #[test]
+    fn unattended_sessions_are_diagnosis_only_by_default() {
+        // No cluster in the estate sets `auto_approve`, so the code default is
+        // what every unattended session gets.
+        let config = HealerClusterConfig {
+            auto_trigger: Some(true),
+            ..Default::default()
+        };
+        assert!(!config.auto_approve.unwrap_or(false));
+        assert_eq!(healer_scopes(false), DIAGNOSIS_SCOPES);
+        assert!(!DIAGNOSIS_SCOPES.contains(&"shell:exec"));
+        assert!(!DIAGNOSIS_SCOPES.contains(&"files:write"));
+    }
+
+    #[test]
+    fn explicit_opt_in_unlocks_remediation() {
+        let config = HealerClusterConfig {
+            auto_approve: Some(true),
+            ..Default::default()
+        };
+        assert!(config.auto_approve.unwrap_or(false));
+        assert_eq!(healer_scopes(true), REMEDIATION_SCOPES);
+    }
+
+    #[test]
+    fn explicit_opt_out_stays_diagnosis_only() {
+        let config = HealerClusterConfig {
+            auto_approve: Some(false),
+            ..Default::default()
+        };
+        assert!(!config.auto_approve.unwrap_or(false));
+    }
 
     #[test]
     fn healthy_when_nothing_wrong() {
