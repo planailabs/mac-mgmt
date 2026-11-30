@@ -54,9 +54,27 @@ pub async fn ai_generate_name_desc(
 ) -> Result<GeneratedNameDesc, ApiError> {
     // Spends the server's paid Anthropic key; the catalog UI is admin-only.
     p.require_admin()?;
-    crate::anthropic::generate_name_desc_impl(&input.context, &input.current_name, &input.current_desc)
-        .await
-        .map_err(internal)
+    let anthropic = anthropic_config(crate::config::config().anthropic.as_ref())?;
+    crate::anthropic::generate_name_desc_impl(
+        anthropic,
+        &input.context,
+        &input.current_name,
+        &input.current_desc,
+    )
+    .await
+    .map_err(internal)
+}
+
+/// A server without an `[anthropic]` section cannot generate anything; that is
+/// an expected deployment state the caller cannot retry away, so it is a 400
+/// with the missing setup named, not a 500.
+#[cfg(feature = "server")]
+fn anthropic_config(
+    config: Option<&crate::config::AnthropicConfig>,
+) -> Result<&crate::config::AnthropicConfig, ApiError> {
+    config.ok_or_else(|| {
+        ApiError::bad_request("Anthropic API key not configured ([anthropic] api_key)")
+    })
 }
 
 /// was: save_generated_name_desc() in anthropic.rs
@@ -305,6 +323,28 @@ pub async fn ai_spend(
         daily_total,
         models: rows,
     })
+}
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_anthropic_key_is_a_client_error() {
+        // t4t finding #1 (2026-11-30): an admin calling the generator on a
+        // server with no `[anthropic]` section got a 500.
+        let err = anthropic_config(None).unwrap_err();
+        assert_eq!(err.status().as_u16(), 400);
+        assert!(err.to_string().contains("Anthropic API key not configured"));
+    }
+
+    #[test]
+    fn configured_anthropic_key_is_passed_through() {
+        let config = crate::config::AnthropicConfig {
+            api_key: "sk-test".into(),
+        };
+        assert_eq!(anthropic_config(Some(&config)).unwrap().api_key, "sk-test");
+    }
 }
 
 // ── Registration ────────────────────────────────────────────────────────

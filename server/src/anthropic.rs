@@ -104,19 +104,14 @@ pub async fn save_generated_name_desc(
 // ── Server internals ────────────────────────────────────────────────
 
 /// Build the prompt and call the Anthropic API; the endpoint handler in
-/// `api_mcp::endpoints::ai` wraps this.
+/// `api_mcp::endpoints::ai` resolves the configured key and wraps this.
 #[cfg(feature = "server")]
 pub(crate) async fn generate_name_desc_impl(
+    anthropic: &crate::config::AnthropicConfig,
     context: &GenerateContext,
     current_name: &str,
     current_desc: &str,
 ) -> Result<GeneratedNameDesc, ServerFnError> {
-    let cfg = crate::config::config();
-    let anthropic = cfg
-        .anthropic
-        .as_ref()
-        .ok_or_else(|| ServerFnError::new("Anthropic API key not configured"))?;
-
     let (system_msg, user_msg) = build_prompt(context, current_name, current_desc).await?;
 
     let body = serde_json::json!({
