@@ -162,7 +162,7 @@ pub fn build_registry_with(
             "pinned_rollout",
             Risk::ReadOnly,
             OnItem::No,
-            "Resolve the most recent rollout id targeting the given daemon version, if any.",
+            "Resolve the most recent rollout id targeting the given daemon version, if any; admin only.",
             |pool: sqlx::PgPool, p, input: endpoints::clusters::PinnedRolloutInput| async move {
                 endpoints::clusters::cluster_pinned_rollout(&pool, &p, input).await
             },
@@ -1139,7 +1139,7 @@ pub fn build_registry_with(
             "channel_options",
             Risk::ReadOnly,
             OnItem::No,
-            "List all local skill channels (picker for cluster_add / bundle item_add); any authenticated caller.",
+            "List local skill channels of visible skills (picker for cluster_add / bundle item_add), excluding hide_from_public_catalog skills; any authenticated caller.",
             |pool: sqlx::PgPool, p, input: SkillChannelOptionsInput| async move {
                 skill_channel_options(&pool, &p, input).await
             },
@@ -1263,7 +1263,7 @@ pub fn build_registry_with(
             "options",
             Risk::ReadOnly,
             OnItem::No,
-            "List all local bundles (picker for cluster_add); any authenticated caller.",
+            "List local bundles (picker for cluster_add), excluding hide_from_public_catalog entries; any authenticated caller.",
             |pool: sqlx::PgPool, p, input: BundleOptionsInput| async move {
                 bundle_options(&pool, &p, input).await
             },
@@ -1359,7 +1359,7 @@ pub fn build_registry_with(
             "options_all",
             Risk::ReadOnly,
             OnItem::No,
-            "List local MCP servers as id/slug/name options (for cluster assignment); any authenticated caller.",
+            "List local MCP servers as id/slug/name options (for cluster assignment), excluding hide_from_public_catalog entries; any authenticated caller.",
             |pool: sqlx::PgPool, p, input: McpServerOptionsAllInput| async move {
                 mcp_server_options_all(&pool, &p, input).await
             },
@@ -1491,7 +1491,7 @@ pub fn build_registry_with(
             "options_all",
             Risk::ReadOnly,
             OnItem::No,
-            "List local MCP bundles as id/slug/name options (for cluster assignment); any authenticated caller.",
+            "List local MCP bundles as id/slug/name options (for cluster assignment), excluding hide_from_public_catalog entries; any authenticated caller.",
             |pool: sqlx::PgPool, p, input: McpBundleOptionsAllInput| async move {
                 mcp_bundle_options_all(&pool, &p, input).await
             },

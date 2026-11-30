@@ -1078,7 +1078,9 @@ pub async fn cluster_bundle_skills(
 }
 
 /// was: list_all_skill_channels() in web/components/cluster_skills.rs
-/// (any authenticated user; no extra permission check, as before)
+///
+/// Any authenticated user may list, but only channels of visible skills:
+/// hidden ones (`skills.hide_from_public_catalog`) stay out, as everywhere else.
 #[api_mcp_dioxus_server(server = "list_all_skill_channels")]
 pub async fn skill_channel_options(
     pool: &sqlx::PgPool,
@@ -1089,6 +1091,7 @@ pub async fn skill_channel_options(
         "SELECT sc.id, s.slug as skill_slug, sc.channel \
          FROM skill_channels sc \
          JOIN skills s ON s.id = sc.skill_id \
+         WHERE NOT s.hide_from_public_catalog \
          ORDER BY s.slug, sc.channel",
     )
     .fetch_all(pool)
@@ -1098,18 +1101,23 @@ pub async fn skill_channel_options(
 }
 
 /// was: list_all_bundles() in web/components/cluster_skills.rs
-/// (any authenticated user; no extra permission check, as before)
+///
+/// Any authenticated user may list the catalog (a cluster page needs it to
+/// attach a bundle), but only the public part: `hide_from_public_catalog`
+/// bundles stay out, as in `/api/federation` and `api/routes.rs`.
 #[api_mcp_dioxus_server(server = "list_all_bundles")]
 pub async fn bundle_options(
     pool: &sqlx::PgPool,
     _p: &Principal,
     _input: BundleOptionsInput,
 ) -> Result<Vec<BundleOption>, ApiError> {
-    let bundles =
-        sqlx::query_as::<_, BundleOption>("SELECT id, slug, name FROM bundles ORDER BY slug")
-            .fetch_all(pool)
-            .await
-            .map_err(internal)?;
+    let bundles = sqlx::query_as::<_, BundleOption>(
+        "SELECT id, slug, name FROM bundles \
+         WHERE NOT hide_from_public_catalog ORDER BY slug",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(internal)?;
     Ok(bundles)
 }
 
