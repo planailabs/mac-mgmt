@@ -241,12 +241,17 @@ pub struct SetNixpkgsInput {
 }
 
 /// was: get_pinned_rollout() in web/components/cluster_detail.rs
+///
+/// Admin-only: the rollout is looked up by version alone and `rollouts` has no
+/// cluster column to scope by, so the answer spans every cluster (rollout
+/// management is admin-only everywhere else too).
 #[api_mcp_dioxus_server(server = "get_pinned_rollout")]
 pub async fn cluster_pinned_rollout(
     pool: &sqlx::PgPool,
-    _p: &Principal,
+    p: &Principal,
     input: PinnedRolloutInput,
 ) -> Result<Option<String>, ApiError> {
+    p.require_admin()?;
     let rollout_id: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM rollouts \
          WHERE target_version = $1 \

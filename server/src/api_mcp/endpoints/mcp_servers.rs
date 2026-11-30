@@ -429,16 +429,24 @@ pub async fn mcp_server_options(
 }
 
 /// was: list_all_mcp_servers() in web/components/cluster_mcp_servers.rs
+///
+/// Offered to every authenticated caller (a cluster page needs the catalog to
+/// attach a server), but only the rows the rest of the server exposes:
+/// `hide_from_public_catalog` stays out, as in `/api/federation` and the
+/// cluster pickers in `api/routes.rs`.
 #[api_mcp_dioxus_server(server = "list_all_mcp_servers")]
 pub async fn mcp_server_options_all(
     pool: &sqlx::PgPool,
     _p: &Principal,
     _input: McpServerOptionsAllInput,
 ) -> Result<Vec<McpServerOptionEntry>, ApiError> {
-    sqlx::query_as::<_, McpServerOptionEntry>("SELECT id, slug, name FROM mcp_servers ORDER BY slug")
-        .fetch_all(pool)
-        .await
-        .map_err(internal)
+    sqlx::query_as::<_, McpServerOptionEntry>(
+        "SELECT id, slug, name FROM mcp_servers \
+         WHERE NOT hide_from_public_catalog ORDER BY slug",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(internal)
 }
 
 // ── Remote (skill center) options ───────────────────────────────────────
@@ -1157,6 +1165,8 @@ pub async fn mcp_bundle_item_remove(
 pub struct McpBundleOptionsAllInput {}
 
 /// was: list_all_mcp_bundles() in web/components/cluster_mcp_servers.rs
+///
+/// Same visibility rule as `mcp_server_options_all`: hidden bundles stay out.
 #[api_mcp_dioxus_server(server = "list_all_mcp_bundles")]
 pub async fn mcp_bundle_options_all(
     pool: &sqlx::PgPool,
@@ -1164,7 +1174,8 @@ pub async fn mcp_bundle_options_all(
     _input: McpBundleOptionsAllInput,
 ) -> Result<Vec<McpBundleOptionEntry>, ApiError> {
     sqlx::query_as::<_, McpBundleOptionEntry>(
-        "SELECT id, slug, name FROM mcp_server_bundles ORDER BY slug",
+        "SELECT id, slug, name FROM mcp_server_bundles \
+         WHERE NOT hide_from_public_catalog ORDER BY slug",
     )
     .fetch_all(pool)
     .await
