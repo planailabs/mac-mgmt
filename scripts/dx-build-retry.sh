@@ -68,10 +68,13 @@ dx_build_attempt() {
 # /var/cache/nix-cargo-target), not a diagnostic: 2026-12-23 the daemon build
 # lost the night to "Bad address (os error 14)" on libwast-*.rlib; the same
 # rustc compiles wast fine, so recompiling that one unit on the warm cache is
-# the whole recovery.
+# the whole recovery. The same day a SIGBUS in the archiver ("rustc interrupted
+# by SIGBUS", sccache "Compiler killed by signal 7", exit status 254) was the
+# other face of that host-side write fault, so signals named by the compiler or
+# by sccache count too.
 dx_build_transient() {
     [ "$1" -ge 128 ] && return 0
-    grep -qE 'exit status: 101|signal: [0-9]+|terminated by a deadly signal|memory allocation of .* bytes failed|[Ii]nternal compiler error|cargo metadata took too long|failed to build archive at .*\(os error [0-9]+\)' "$2"
+    grep -qE 'exit status: 101|signal: [0-9]+|terminated by a deadly signal|interrupted by SIG[A-Z]+|killed by signal [0-9]+|memory allocation of .* bytes failed|[Ii]nternal compiler error|cargo metadata took too long|failed to build archive at .*\(os error [0-9]+\)' "$2"
 }
 
 dx_build() {
