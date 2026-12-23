@@ -7,7 +7,8 @@
 #   * a compile error returns at once -- no retry;
 #   * a dead rustc (exit 101) and a killed dx (SIGKILL, the OOM killer) are
 #     retried, and the retries stop at DX_BUILD_ATTEMPTS;
-#   * a real compile error after a kill still ends the loop.
+#   * a real compile error after a kill still ends the loop;
+#   * an OS error writing a crate archive into the shared cache is retried.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
@@ -29,6 +30,7 @@ case $line in
 ok) exit 0 ;;
 error) echo 'error[E0425]: cannot find value `x` in this scope' >&2; exit 1 ;;
 rustc-died) echo "process didn't exit successfully: cargo-auditable rustc … (exit status: 101)" >&2; exit 101 ;;
+archive-eio) echo 'error: failed to build archive at `/tmp/cargo-target-cache/x86_64-unknown-linux-gnu/server-release/deps/libwast-a26b8e9ad664c9db.rlib`: Bad address (os error 14)' >&2; exit 1 ;;
 killed) echo 'Bundling app...' >&2; kill -9 $$ ;;
 *) echo "unknown stub status $line" >&2; exit 99 ;;
 esac
@@ -58,6 +60,7 @@ check "dead rustc: retried" rustc-died,ok 0 2
 check "killed dx: retried" killed,ok 0 2
 check "killed every time: stops at 3 attempts, says killed" killed 137 3 "was killed (exit 137"
 check "compile error after a kill: stops" killed,error 1 2 "the cause is in this log"
+check "archive write OS error: retried" archive-eio,ok 0 2
 check "log of every attempt is kept" killed,ok 0 2 "(call 1)"
 
 if [ "$fail" -ne 0 ]; then

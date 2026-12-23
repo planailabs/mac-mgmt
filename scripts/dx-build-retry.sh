@@ -17,7 +17,8 @@
 # dx_build <dx build args...>:
 #   * runs `dx build` as before, keeping its output;
 #   * if it failed for a transient reason (a rustc killed by a signal, a failed
-#     allocation, an ICE, dx's cargo-metadata watchdog, or dx itself killed by
+#     allocation, an ICE, dx's cargo-metadata watchdog, an OS error writing a
+#     crate archive into the shared target cache, or dx itself killed by
 #     the OOM killer), runs it again -- up to DX_BUILD_ATTEMPTS (default 3)
 #     attempts, DX_BUILD_RETRY_DELAY (default 60) seconds apart -- from the
 #     second attempt on with DIOXUS_LOG=info,dx=trace so the cause lands in the
@@ -62,9 +63,15 @@ dx_build_attempt() {
 # a status >= 128 is what the shell reports for a child that died of a signal
 # (137 = SIGKILL, the OOM killer). A compiler diagnostic is exit status 1 -- not
 # a retry.
+# `failed to build archive at ...: <strerror> (os error N)` is rustc failing to
+# write an rlib into the shared target cache (a bindfs/FUSE view of
+# /var/cache/nix-cargo-target), not a diagnostic: 2026-12-23 the daemon build
+# lost the night to "Bad address (os error 14)" on libwast-*.rlib; the same
+# rustc compiles wast fine, so recompiling that one unit on the warm cache is
+# the whole recovery.
 dx_build_transient() {
     [ "$1" -ge 128 ] && return 0
-    grep -qE 'exit status: 101|signal: [0-9]+|terminated by a deadly signal|memory allocation of .* bytes failed|[Ii]nternal compiler error|cargo metadata took too long' "$2"
+    grep -qE 'exit status: 101|signal: [0-9]+|terminated by a deadly signal|memory allocation of .* bytes failed|[Ii]nternal compiler error|cargo metadata took too long|failed to build archive at .*\(os error [0-9]+\)' "$2"
 }
 
 dx_build() {
