@@ -99,7 +99,8 @@ dx_build() {
         fi
 
         echo "dx build failed transiently (exit $rc on attempt $attempt): a rustc or dx" \
-            "died, see above. Retrying with DIOXUS_LOG=${DX_RETRY_LOG:-info,dx=trace} after" \
+            "died, or rustc could not write its archive, see above. Retrying with" \
+            "DIOXUS_LOG=${DX_RETRY_LOG:-info,dx=trace} after" \
             "${DX_BUILD_RETRY_DELAY:-60}s; the target dir is warm, so only the units that" \
             "failed are rebuilt." >&2
         attempt=$((attempt + 1))
