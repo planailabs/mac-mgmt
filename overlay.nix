@@ -144,6 +144,15 @@ in
     src = import ./src.nix { inherit (prev) lib; };
     cargoLock.lockFile = ./Cargo.lock;
     cargoLock.outputHashes = import ./extra-hashes.nix;
+    # buildRustPackage's checkPhase runs `cargo test -p mac-mgmt` in the
+    # release profile: a second full compile of the daemon's ~1650 crates
+    # (33 min on a warm cache) on top of dx's own build, with no retry when a
+    # rustc dies of a host fault (the 2026-12-24 nightly: SIGBUS in the
+    # archiver through the shared target cache, exit 254, checkPhase not
+    # wrapped by dx_build). CI's test job runs the same tests with
+    # `cargo test --workspace`, and server/package.nix and tests/*.nix
+    # already build with doCheck = false.
+    doCheck = false;
     cargoTestFlags = [ "-p" "mac-mgmt" ];
     postPatch = ''
       cp -rL design design-canonical
