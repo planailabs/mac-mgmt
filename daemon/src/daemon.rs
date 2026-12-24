@@ -138,9 +138,11 @@ impl Daemon {
         self.spawn_sync_skills_and_mcp();
 
         // Refresh cached JSON schemas so updated schemas are picked up
-        // without a daemon restart.
+        // without a daemon restart. This runs in the background: a slow or
+        // unreachable schema host (15s timeout per URL) must not stall the
+        // event loop and delay heartbeats.
         #[cfg(feature = "services")]
-        self.refresh_schemas().await;
+        self.spawn_refresh_schemas();
 
         if self.in_upgrade_window() {
             #[cfg(all(feature = "services", not(feature = "sim")))]
@@ -883,8 +885,15 @@ impl Daemon {
         }
     }
 
+    /// Refresh cached JSON schemas in the background.
+    ///
+    /// Must stay off the event loop: `refresh_all` awaits external schema
+    /// URLs (15s timeout each) and runs schema commands, so awaiting it here
+    /// makes every heartbeat wait on an unrelated third-party host. The
+    /// single-flight guard drops overlapping refreshes instead of stacking
+    /// them up behind fast update ticks.
     #[cfg(feature = "services")]
-    async fn refresh_schemas(&self) {
+    fn spawn_refresh_schemas(&self) {
         let mut validators = Vec::new();
         if self.current_cfg.opencode.enabled {
             validators.push(crate::services::opencode::VALIDATOR.clone());
@@ -893,7 +902,7 @@ impl Daemon {
             validators.push(crate::services::openclaw::VALIDATOR.clone());
         }
         validators.push(crate::services::mcporter::VALIDATOR.clone());
-        crate::validator::refresh_all(&validators).await;
+        crate::validator::spawn_refresh_all(validators);
     }
 
     fn handle_local_sync(&self) {

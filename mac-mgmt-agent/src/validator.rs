@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -367,14 +368,50 @@ pub async fn prefetch_all(validators: &[Validator]) {
 /// Re-fetch all cached URL and Exec schemas.  Call periodically (e.g.
 /// on the update tick) so schema changes are picked up without a
 /// daemon restart.
+///
+/// URL fetches can take up to 15s each and schema commands can hang for
+/// `cmd::DEFAULT_TIMEOUT`; callers on an event loop must not await this
+/// directly (use [`spawn_refresh_all`]).  Exec commands run on the blocking
+/// pool so they cannot stall a tokio worker either.
 pub async fn refresh_all(validators: &[Validator]) {
     for v in validators {
         match &v.schema {
             Some(SchemaSource::Url { url }) => cache_store_url(url).await,
-            Some(SchemaSource::Exec { command }) => cache_store_exec(command),
+            Some(SchemaSource::Exec { command }) => {
+                let command = command.clone();
+                let _ = tokio::task::spawn_blocking(move || cache_store_exec(&command)).await;
+            }
             _ => {}
         }
     }
+}
+
+/// Single-flight guard shared by background schema refreshes.
+static REFRESH_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Start a background schema refresh, skipping if one is already running.
+///
+/// `refresh_all` performs remote network fetches and shells out to schema
+/// commands, so awaiting it on a daemon's event loop stalls heartbeats for
+/// as long as the slowest schema host takes (15s per URL on timeout).  The
+/// next update tick will pick up any changes once this refresh finishes.
+pub fn spawn_refresh_all(validators: Vec<Validator>) {
+    if validators.is_empty() || REFRESH_IN_FLIGHT.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    /// Clears the in-flight flag even if the refresh panics.
+    struct InFlightGuard;
+    impl Drop for InFlightGuard {
+        fn drop(&mut self) {
+            REFRESH_IN_FLIGHT.store(false, Ordering::Release);
+        }
+    }
+
+    tokio::spawn(async move {
+        let _guard = InFlightGuard;
+        refresh_all(&validators).await;
+    });
 }
 
 // ── Pattern matching (used by file tunnels) ────────────────────────────

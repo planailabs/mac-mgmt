@@ -30,6 +30,43 @@ fn get_chaos_rounds() -> usize {
         .unwrap_or(5)
 }
 
+/// Describe heartbeat readiness so a timeout is diagnosable from the trace.
+///
+/// The timeline alone only names which daemons did not heartbeat. Adding the
+/// per-daemon counts and the mock server's request counters shows whether a
+/// silent daemon never reached its heartbeat tick or spent startup blocked
+/// elsewhere (e.g. an awaited update or schema fetch).
+fn heartbeat_readiness(
+    state: &sim_tests::mock_server::MockServerState,
+    instance_ids: &[String],
+) -> String {
+    let counts: Vec<String> = instance_ids
+        .iter()
+        .map(|iid| {
+            let short = &iid[..iid.len().min(12)];
+            format!("{short}={}", state.heartbeats_from(iid).len())
+        })
+        .collect();
+    let missing = instance_ids
+        .iter()
+        .filter(|iid| state.heartbeats_from(iid).is_empty())
+        .count();
+
+    format!(
+        "{}/{} daemons reported, {missing} missing; heartbeat POSTs seen by the server: {}; \
+         requests: update={} nixpkgs={} config={} skills={} mcp-servers={}; per-daemon heartbeats: [{}]",
+        instance_ids.len() - missing,
+        instance_ids.len(),
+        state.request_count("/api/heartbeat"),
+        state.request_count("/api/update"),
+        state.request_count("/api/nixpkgs"),
+        state.request_count("/api/config"),
+        state.request_count("/api/skills"),
+        state.request_count("/api/mcp-servers"),
+        counts.join(", "),
+    )
+}
+
 /// Run a single chaos round with the given seed.
 /// Returns None on success, Some(failure_message) on failure.
 async fn run_chaos_round(seed: u64) -> Option<String> {
@@ -87,7 +124,10 @@ async fn run_chaos_round(seed: u64) -> Option<String> {
         timeline.record(
             "test",
             sim_tests::timeline::EventKind::InvariantViolation,
-            format!("daemons failed to send initial heartbeat: {missing:?}"),
+            format!(
+                "daemons failed to send initial heartbeat: {missing:?}; {}",
+                heartbeat_readiness(&state, &instance_ids)
+            ),
         );
 
         for tx in shutdowns {
@@ -148,7 +188,10 @@ async fn run_chaos_round(seed: u64) -> Option<String> {
         timeline.record(
             "test",
             sim_tests::timeline::EventKind::InvariantViolation,
-            format!("post-settle liveness failure: daemons {stalled:?} not sending heartbeats"),
+            format!(
+                "post-settle liveness failure: daemons {stalled:?} not sending heartbeats; {}",
+                heartbeat_readiness(&state, &instance_ids)
+            ),
         );
     }
 
